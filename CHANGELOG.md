@@ -52,6 +52,15 @@ pushed (see [docs/release.md](docs/release.md)).
   statement with no SQL is `INVALID_ARGUMENT`, and a number that does not
   convert is `INVALID_DATA`, instead of `INTERNAL`.
 
+### Documentation
+
+- **Why some integers read as floats** -- @hc12r. Oracle reports no
+  precision for a `NUMBER` column declared without one, or for expressions
+  such as `COUNT(*)` and `LEVEL`, so they read as `Float64` (`1.0`), as with
+  python-oracledb's `fetch_df_all()`. The README, the PyPI page, and
+  [docs/type-support.md](docs/type-support.md) now say so and show the cast
+  that reads them as integers.
+
 ### Testing
 
 - **CI tests against Oracle Database XE 21c too** -- @hc12r. It ran only

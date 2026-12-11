@@ -29,7 +29,7 @@ with dbapi.connect("oracle://scott@db.example.com:1521/FREEPDB1",
   in 1.2 s, against 2.5 s with python-oracledb (`arraysize=10000`) and 3.2 s
   with ConnectorX ([benchmarks](https://github.com/Tnsor-Labs/duckdb-orkidea/blob/main/bench/README.md)). Values are decoded from the
   network buffer straight into Arrow columns.
-- **Exact types:** `NUMBER` as integers or decimals, time zones as UTC
+- **Exact types:** `NUMBER(p)` and `NUMBER(p,s)` as integers or decimals, time zones as UTC
   instants, intervals, `JSON`, `VECTOR`, and `BOOLEAN`.
 - **Writes too:** bulk-load Arrow tables, and DataFrames through Arrow, into
   Oracle; call PL/SQL and read REF CURSORs.
@@ -154,6 +154,14 @@ The wheel bundles the driver. The `dbapi` extra installs `pyarrow` (16 or
 newer), which the DB-API interface needs. pyarrow publishes no wheels for
 Windows arm64, so there the DB-API needs a pyarrow built from source. The
 low-level `adbc_driver_orkidea.connect()` API works without it.
+
+Each column has one Arrow type, so rows read through the DB-API keep it.
+Oracle reports no precision for a `NUMBER` column declared without one, or
+for expressions such as `COUNT(*)` and `LEVEL`, and they read as floats
+(`1.0`), as with python-oracledb's `fetch_df_all()`. python-oracledb's
+cursors return `1` instead, as they type each value. Cast in SQL, such as
+`CAST(id AS NUMBER(18))`, to read integers; see
+[docs/type-support.md](docs/type-support.md).
 
 ### Other ADBC clients
 

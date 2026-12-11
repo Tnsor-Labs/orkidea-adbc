@@ -61,6 +61,14 @@ sequence binds by position: in SQL, one value per placeholder in the order
 they appear; in PL/SQL, one value per name. Like every DB-API connection, it
 starts a transaction: call `commit()`, or pass `autocommit=True`.
 
+Each column has one Arrow type, so rows keep it too. Oracle reports no
+precision for a `NUMBER` column declared without one, or for expressions such
+as `COUNT(*)` and `LEVEL`, and they read as floats (`1.0`), as with
+python-oracledb's `fetch_df_all()`. python-oracledb's cursors return `1`
+instead, as they type each value. Cast in SQL, such as
+`CAST(id AS NUMBER(18))`, to read integers; see
+[Type mapping](https://github.com/Tnsor-Labs/orkidea-adbc/blob/main/docs/type-support.md).
+
 Load an Arrow table, a pandas or polars DataFrame converted to Arrow, or a
 stream of record batches into a table:
 

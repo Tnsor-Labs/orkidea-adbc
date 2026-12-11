@@ -60,18 +60,20 @@ than wrapping around.
 ### Unconstrained `NUMBER`
 
 `NUMBER` columns without a declared precision, `FLOAT`, and computed numeric
-expressions (`COUNT(*)`, `SUM(x)`, `1 + 1`) carry no precision metadata.
+expressions (`COUNT(*)`, `SUM(x)`, `LEVEL`, `ROWNUM`, `1 + 1`) carry no
+precision metadata, so the driver cannot tell that they hold whole numbers.
 `oracle.unconstrained_number` selects how they are read:
 
 | Value | Arrow type | Behaviour |
 | --- | --- | --- |
-| `float64` (default) | `Float64` | Fast; values beyond ~15 significant digits lose precision. Matches python-oracledb. |
+| `float64` (default) | `Float64` | Fast; values beyond ~15 significant digits lose precision. Matches python-oracledb's `fetch_df_all()`; its cursors return an `int` for each whole value instead, which one Arrow column type cannot. |
 | `decimal` | `Decimal128(38, oracle.unconstrained_number_scale)` | Exact. A value that would need rounding or more than 38 digits raises an error instead of being altered. Scale defaults to 10. |
 | `string` | `Utf8` | The exact decimal text. |
 
 The option can be set on the database (the default for all statements) or per
-statement. Casting in SQL, such as `CAST(x AS NUMBER(20,4))`, gives exact
-control per column.
+statement. Casting in SQL gives exact control per column:
+`CAST(x AS NUMBER(18))` reads as `Int64`, `CAST(x AS NUMBER(20,4))` as
+`Decimal128(20, 4)`.
 
 ### Empty LOBs
 
