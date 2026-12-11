@@ -359,14 +359,13 @@ impl DbOptions {
         if let Some(mode) = self.get_string(OPT_AUTH_MODE)? {
             config = config.set_auth_mode(auth_mode(&mode)?);
         }
-        if let Some(new_password) = self.get_string(OPT_NEW_PASSWORD)? {
-            config = config.set_new_password(&new_password);
-        }
-
         config = config
             .set_connect_string(&connect_string)
             .map_err(from_oracle)?;
-        config = config.set_credentials(&user, &password);
+        config = match self.get_string(OPT_NEW_PASSWORD)? {
+            Some(new_password) => config.set_new_credentials(&user, &password, &new_password),
+            None => config.set_credentials(&user, &password),
+        };
         Ok(config)
     }
 }

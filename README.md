@@ -67,7 +67,8 @@ Each cell gives 0.5.1 → 0.5.2.
 - To build from source: Rust 1.89 or newer
 
 The driver is built on [`rust-oracledb`](https://github.com/oracle/rust-oracledb),
-Oracle's Rust driver, at `26.0.0-beta.6` plus row sinks
+Oracle's Rust driver, at its unreleased `26.0.0-beta.7` (the `main` branch)
+plus row sinks
 ([oracle/rust-oracledb#85](https://github.com/oracle/rust-oracledb/issues/85)),
 which it decodes into Arrow columns with, built from the commit pinned in
 `Cargo.toml` until a release includes them.

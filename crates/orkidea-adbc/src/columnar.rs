@@ -837,8 +837,7 @@ impl RowSink for Columns {
         Ok(())
     }
 
-    fn discard(&mut self, rows: usize) -> std::result::Result<(), oracledb::Error> {
-        self.rows -= rows;
+    fn discard_row(&mut self) -> std::result::Result<(), oracledb::Error> {
         for column in &mut self.columns {
             column.truncate(self.rows);
         }

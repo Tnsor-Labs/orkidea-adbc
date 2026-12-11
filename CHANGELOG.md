@@ -13,6 +13,36 @@ pushed (see [docs/release.md](docs/release.md)).
 
 ## [Unreleased]
 
+### Queries
+
+- **Large results from Oracle Database 21c and older are fast again** --
+  @hc12r. Before 26ai, Oracle does not mark where a response ends, so the
+  client tries to decode it and asks for more packets when it runs out.
+  oracledb then decoded the whole response again from its start, so a
+  fetch took time in proportion to the square of its size. On Oracle
+  Database 21c XE, 300,000 rows of 12 columns took 20.7 s, against 1.9 s
+  with python-oracledb. oracledb now resumes from the last message it
+  decoded (oracle/rust-oracledb#89), and the driver is built on that.
+  Oracle Database 23ai and later were not affected.
+- **Queries with LOB columns run again after their cursor is invalidated**
+  -- @hc12r. When another session invalidated the cursor of a cached query
+  with a `CLOB`, `BLOB`, `JSON`, or `VECTOR` column, for example by creating
+  an index or gathering statistics on its table, every later run of the
+  query on that connection failed with ORA-01002 until it reconnected.
+  Fixed in oracledb (oracle/rust-oracledb#106).
+
+### Errors
+
+- **Two new oracledb errors have ADBC statuses** -- @hc12r. Executing a
+  statement with no SQL is `INVALID_ARGUMENT`, and a number that does not
+  convert is `INVALID_DATA`, instead of `INTERNAL`.
+
+### Dependencies
+
+- **Built on oracledb's main branch** -- @hc12r. It brings the two fixes
+  above, and the others upstream has made since 26.0.0-beta.6, such as a
+  lost connection always being reported as one. Arrow is 60.2.
+
 ## [0.5.2] - 2026-11-22
 
 Orkidea 0.5.2 prepares statements on the client. DB-API cursors prepare

@@ -642,3 +642,40 @@ fn prepare_leaves_sql_errors_to_execute() {
     let err = stmt.execute().err().expect("the query should fail");
     assert_eq!(err.vendor_code, 904);
 }
+
+#[test]
+fn queries_run_again_after_another_session_invalidates_them() {
+    // A cached query with a LOB column failed with ORA-01002 on every run
+    // after another session invalidated its cursor, here by creating an
+    // index (oracle/rust-oracledb#106).
+    let Some(mut conn) = connect() else { return };
+    let Some(mut other) = connect() else { return };
+    drop_table(&mut other, "ork_invalidated");
+    exec(
+        &mut other,
+        "CREATE TABLE ork_invalidated (id NUMBER(9), doc CLOB)",
+    );
+    exec(
+        &mut other,
+        "INSERT INTO ork_invalidated \
+         SELECT LEVEL, 'doc ' || LEVEL FROM dual CONNECT BY LEVEL <= 300",
+    );
+    let rows = |conn: &mut OracleConnection, sql: &str| -> usize {
+        query(conn, sql).1.iter().map(RecordBatch::num_rows).sum()
+    };
+    // Rows in later fetches, and none at all (the execute ends the query).
+    for (sql, expected) in [
+        ("SELECT id, doc FROM ork_invalidated ORDER BY id", 300),
+        ("SELECT id, doc FROM ork_invalidated WHERE id < 0", 0),
+    ] {
+        assert_eq!(rows(&mut conn, sql), expected);
+        exec(
+            &mut other,
+            "CREATE INDEX ork_invalidated_id ON ork_invalidated (id)",
+        );
+        assert_eq!(rows(&mut conn, sql), expected, "after the index: {sql}");
+        assert_eq!(rows(&mut conn, sql), expected, "run again: {sql}");
+        exec(&mut other, "DROP INDEX ork_invalidated_id");
+    }
+    drop_table(&mut other, "ork_invalidated");
+}

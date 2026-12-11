@@ -83,8 +83,10 @@ pub(crate) fn from_oracle(err: OracleError) -> AdbcError {
         | ErrorKind::WrongArrowSchemaLength(_, _)
         | ErrorKind::ValueWasNull
         | ErrorKind::IntegerTooLarge(_, _)
+        | ErrorKind::NumericConversion
         | ErrorKind::ColumnTruncated(_, _) => (Status::InvalidData, 0),
         ErrorKind::WrongNumPositionalBinds(_, _)
+        | ErrorKind::EmptyStatement
         | ErrorKind::InvalidBindName(_)
         | ErrorKind::MissingBindValue(_)
         | ErrorKind::InvalidColumnIndex(_)
