@@ -92,10 +92,15 @@ fn create_table(
     name: &str,
     seed: usize,
 ) -> (usize, usize) {
+    // BOOLEAN columns need Oracle Database 23ai.
+    let types: Vec<_> = TYPES
+        .iter()
+        .filter(|(ddl, _)| is_23ai() || *ddl != "BOOLEAN")
+        .collect();
     let mut columns = Vec::new();
     let mut values = Vec::new();
     for c in 0..5 + rng.below(36) {
-        let (ddl, value) = rng.pick(TYPES);
+        let (ddl, value) = rng.pick(&types);
         let n = rng.pick(&[1, 10, 50, 200, 1000, 4000]).to_string();
         columns.push(format!("c{c} {}", ddl.replace("{n}", &n)));
         values.push(format!(

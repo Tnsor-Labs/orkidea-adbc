@@ -31,11 +31,33 @@ pushed (see [docs/release.md](docs/release.md)).
   query on that connection failed with ORA-01002 until it reconnected.
   Fixed in oracledb (oracle/rust-oracledb#106).
 
+### Bulk ingestion
+
+- **Boolean columns load into Oracle Database 21c and older** -- @hc12r.
+  Before 23ai, ingest creates a Boolean column as `NUMBER(1)`, but bound
+  its values as BOOLEAN, which SQL there does not have, so every load
+  failed with ORA-00932. They are now bound as 1, 0, or NULL.
+
+### Partitioned reads
+
+- **A query that ends with a semicolon partitions on 21c and older** --
+  @hc12r. Oracle Database 23ai accepts a semicolon at the end of a
+  statement; earlier releases do not. Partitioning removed it only from the
+  partitions' SQL, and described the query with it, which failed with
+  ORA-00933 before 23ai.
+
 ### Errors
 
 - **Two new oracledb errors have ADBC statuses** -- @hc12r. Executing a
   statement with no SQL is `INVALID_ARGUMENT`, and a number that does not
   convert is `INVALID_DATA`, instead of `INTERNAL`.
+
+### Testing
+
+- **CI tests against Oracle Database XE 21c too** -- @hc12r. It ran only
+  against 23ai, which missed the three bugs above that only older servers
+  have. Tests of 23ai types are skipped there, and tests that read every
+  type leave out BOOLEAN and VECTOR.
 
 ### Dependencies
 

@@ -64,9 +64,9 @@ impl Partition {
                 } else {
                     String::new()
                 };
-                let inner = self.sql.trim().trim_end_matches(';').trim_end();
                 format!(
-                    "SELECT orkidea_p.* FROM ({inner}) orkidea_p WHERE ORA_HASH({column}, {}) = {}{null_rows}",
+                    "SELECT orkidea_p.* FROM ({}) orkidea_p WHERE ORA_HASH({column}, {}) = {}{null_rows}",
+                    self.sql,
                     self.count - 1,
                     self.index
                 )

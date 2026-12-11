@@ -17,6 +17,9 @@ DuckDB extension is produced under the DuckDB build directory as
 
 Rust tests do not require Oracle when `ORKIDEA_ADBC_URI` is absent; the
 live integration tests (`oracle_smoke`, `fetch_live`) are skipped in that case.
+CI runs them against Oracle Database Free 23ai and Oracle Database XE 21c.
+Before 23ai, tests leave out BOOLEAN and VECTOR columns, and tests of those
+types alone are skipped (`common::skip_before_23ai`).
 
 ```bash
 cargo test --workspace

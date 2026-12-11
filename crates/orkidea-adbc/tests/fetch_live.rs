@@ -387,6 +387,9 @@ fn historical_dates_match_oracle_arithmetic() {
 #[test]
 fn oracle_23ai_types() {
     let Some(mut conn) = connect() else { return };
+    if skip_before_23ai("oracle_23ai_types") {
+        return;
+    }
     let table = "ORKIDEA_T_23AI";
     drop_table(&mut conn, table);
     exec(

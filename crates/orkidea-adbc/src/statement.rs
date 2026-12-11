@@ -919,7 +919,15 @@ impl Statement for OracleStatement {
                 Status::NotImplemented,
             ));
         }
-        let sql = self.sql()?;
+        // Every partition runs the query as a subquery, where a terminating
+        // semicolon is an error (Oracle Database 23ai accepts one at the end
+        // of a statement; earlier releases do not).
+        let sql = self
+            .sql()?
+            .trim()
+            .trim_end_matches(';')
+            .trim_end()
+            .to_string();
         if self.classify(&sql)? != Kind::Query {
             return Err(error(
                 "only queries can be executed as partitions",

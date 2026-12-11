@@ -26,6 +26,42 @@ pub fn connect() -> Option<OracleConnection> {
     database().map(|db| db.new_connection().unwrap())
 }
 
+/// The major version of the database the tests run against, such as 21 or
+/// 23; `None` when `ORKIDEA_ADBC_URI` is not set.
+pub fn server_major_version() -> Option<u32> {
+    use adbc_core::options::InfoCode;
+    use arrow_array::cast::AsArray;
+    use std::collections::HashSet;
+    use std::sync::OnceLock;
+    static VERSION: OnceLock<Option<u32>> = OnceLock::new();
+    *VERSION.get_or_init(|| {
+        let conn = connect()?;
+        let mut reader = conn
+            .get_info(Some(HashSet::from([InfoCode::VendorVersion])))
+            .unwrap();
+        let batch = reader.next().unwrap().unwrap();
+        let version = batch.column(1).as_union().value(0);
+        let version = version.as_string::<i32>().value(0).to_string();
+        Some(version.split('.').next().unwrap().parse().unwrap())
+    })
+}
+
+/// Whether the database has Oracle Database 23ai's types and SQL: BOOLEAN,
+/// VECTOR, and boolean expressions in a select list.
+pub fn is_23ai() -> bool {
+    server_major_version().is_some_and(|major| major >= 23)
+}
+
+/// For a test of a feature Oracle Database 23ai added: true, after saying so,
+/// when the database is older and the test must be skipped.
+pub fn skip_before_23ai(test: &str) -> bool {
+    if is_23ai() {
+        return false;
+    }
+    eprintln!("skipping {test}: needs Oracle Database 23ai or later");
+    true
+}
+
 pub fn statement_option(key: &str) -> OptionStatement {
     OptionStatement::Other(key.to_string())
 }

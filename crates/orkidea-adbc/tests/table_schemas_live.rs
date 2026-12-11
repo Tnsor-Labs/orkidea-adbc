@@ -53,9 +53,12 @@ fn cleanup(conn: &mut OracleConnection) {
 
 fn setup(conn: &mut OracleConnection) {
     cleanup(conn);
+    // BOOLEAN and VECTOR columns need Oracle Database 23ai.
+    let boolean = if is_23ai() { " b BOOLEAN," } else { "" };
     exec(
         conn,
-        "CREATE TABLE orkidea_ts_types (
+        &format!(
+            "CREATE TABLE orkidea_ts_types (
             n NUMBER, n5 NUMBER(5), n102 NUMBER(10,2), nstar NUMBER(*,0), nint INTEGER,
             nneg NUMBER(5,-2), n35 NUMBER(3,5), n38 NUMBER(38), n40 NUMBER(38,10),
             f FLOAT, f63 FLOAT(63), bf BINARY_FLOAT, bd BINARY_DOUBLE,
@@ -65,11 +68,12 @@ fn setup(conn: &mut OracleConnection) {
             tz TIMESTAMP(3) WITH TIME ZONE, ltz TIMESTAMP WITH LOCAL TIME ZONE,
             ids INTERVAL DAY TO SECOND, ids2 INTERVAL DAY(2) TO SECOND(0),
             iym INTERVAL YEAR TO MONTH, iym4 INTERVAL YEAR(4) TO MONTH,
-            cl CLOB, ncl NCLOB, bl BLOB, b BOOLEAN, j JSON, rid ROWID, urid UROWID,
+            cl CLOB, ncl NCLOB, bl BLOB,{boolean} j JSON, rid ROWID, urid UROWID,
             nn NUMBER NOT NULL, vnn VARCHAR2(5) DEFAULT 'x' NOT NULL, hid NUMBER INVISIBLE,
             vv AS (n5 * 2), idc NUMBER GENERATED ALWAYS AS IDENTITY,
             ckn NUMBER(4) CHECK (ckn IS NOT NULL)
-        )",
+        )"
+        ),
     );
     exec(
         conn,
@@ -78,10 +82,12 @@ fn setup(conn: &mut OracleConnection) {
     );
     exec(conn, "CREATE TABLE orkidea_ts_long (id NUMBER(3), l LONG)");
     exec(conn, "CREATE TABLE orkidea_ts_long_raw (lr LONG RAW)");
-    exec(
-        conn,
-        "CREATE TABLE orkidea_ts_vector (id NUMBER(3), v VECTOR(3, FLOAT32))",
-    );
+    if is_23ai() {
+        exec(
+            conn,
+            "CREATE TABLE orkidea_ts_vector (id NUMBER(3), v VECTOR(3, FLOAT32))",
+        );
+    }
     exec(
         conn,
         "CREATE TABLE orkidea_ts_xml (id NUMBER(3), x XMLTYPE)",

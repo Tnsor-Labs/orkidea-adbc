@@ -30,8 +30,9 @@ use std::sync::Arc;
 
 use adbc_core::error::{Result, Status};
 use adbc_core::options::IngestMode;
-use arrow_array::RecordBatch;
-use arrow_schema::{DataType, Schema, SchemaRef, TimeUnit};
+use arrow_array::cast::AsArray;
+use arrow_array::{ArrayRef, Int8Array, RecordBatch};
+use arrow_schema::{DataType, FieldRef, Schema, SchemaRef, TimeUnit};
 use oracledb::Connection;
 
 use crate::connection::ConnState;
@@ -212,6 +213,40 @@ fn ddl_type(data_type: &DataType, native_boolean: bool) -> String {
         // Only Null remains after validate_bindable.
         _ => "VARCHAR2(1)".into(),
     }
+}
+
+/// The schema `booleans_as_numbers` gives a batch: Boolean fields become Int8.
+fn numeric_booleans(schema: &Schema) -> Schema {
+    let fields: Vec<FieldRef> = schema
+        .fields()
+        .iter()
+        .map(|field| match field.data_type() {
+            DataType::Boolean => Arc::new(field.as_ref().clone().with_data_type(DataType::Int8)),
+            _ => field.clone(),
+        })
+        .collect();
+    Schema::new_with_metadata(fields, schema.metadata().clone())
+}
+
+/// Before Oracle Database 23ai, SQL has no BOOLEAN binds: Boolean columns are
+/// created as `NUMBER(1)` and loaded as 1, 0, or NULL.
+fn booleans_as_numbers(batch: RecordBatch) -> Result<RecordBatch> {
+    let columns: Vec<ArrayRef> = batch
+        .columns()
+        .iter()
+        .map(|column| match column.data_type() {
+            DataType::Boolean => Arc::new(
+                column
+                    .as_boolean()
+                    .iter()
+                    .map(|value| value.map(i8::from))
+                    .collect::<Int8Array>(),
+            ) as ArrayRef,
+            _ => column.clone(),
+        })
+        .collect();
+    RecordBatch::try_new(Arc::new(numeric_booleans(&batch.schema())), columns)
+        .map_err(|e| error(e.to_string(), Status::Internal))
 }
 
 fn column_names(schema: &Schema) -> Result<Vec<String>> {
@@ -539,17 +574,24 @@ pub(crate) fn ingest(
                 .filter(|&i| crate::params::is_vector(schema.field(i).data_type())),
         )
         .collect();
-    let insert_schema: SchemaRef = Arc::new(
-        schema
-            .project(&order)
-            .map_err(|e| error(e.to_string(), Status::Internal))?,
-    );
+    let mut insert_schema = schema
+        .project(&order)
+        .map_err(|e| error(e.to_string(), Status::Internal))?;
+    if !native_boolean {
+        insert_schema = numeric_booleans(&insert_schema);
+    }
+    let insert_schema: SchemaRef = Arc::new(insert_schema);
     let insert_columns: Vec<String> = order.iter().map(|&i| columns[i].clone()).collect();
     let insert = |target: &TableName, batches: &mut dyn Iterator<Item = Result<RecordBatch>>| {
         let mut projected = batches.map(|batch| {
-            batch?
+            let batch = batch?
                 .project(&order)
-                .map_err(|e| error(e.to_string(), Status::Internal))
+                .map_err(|e| error(e.to_string(), Status::Internal))?;
+            if native_boolean {
+                Ok(batch)
+            } else {
+                booleans_as_numbers(batch)
+            }
         });
         insert_all(
             &conn,

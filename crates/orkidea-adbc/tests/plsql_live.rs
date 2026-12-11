@@ -281,6 +281,9 @@ fn returning_dates_and_timestamps_ignores_the_session_time_zone() {
 #[test]
 fn vector_parameters_bind_from_arrow_lists() {
     let Some(mut conn) = connect() else { return };
+    if skip_before_23ai("vector_parameters_bind_from_arrow_lists") {
+        return;
+    }
     let item = Arc::new(Field::new("item", DataType::Float32, false));
     let vectors = FixedSizeListArray::try_new(
         item.clone(),

@@ -84,8 +84,8 @@ Review that dependency and its license terms before adopting Orkidea.
 - ADBC entrypoint: `OrkideaDriverInit`
 
 CI runs the Rust and Python test suites on Linux amd64 against Oracle
-Database Free 23ai, with the oldest and newest supported Python
-dependencies. Every release build is also loaded and tested on its own
+Database Free 23ai and Oracle Database XE 21c, with the oldest and newest
+supported Python dependencies. Every release build is also loaded and tested on its own
 platform (Linux, macOS, and Windows, on x86_64 and arm64) without a database.
 
 ## Implemented ADBC Surface

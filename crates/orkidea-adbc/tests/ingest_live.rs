@@ -484,6 +484,7 @@ fn zone_aware_timestamps_store_the_right_instant() {
     drop_table(&mut conn, table);
 }
 
+/// Before 23ai, Boolean columns are created as NUMBER(1) and hold 1 or 0.
 #[test]
 fn booleans_use_native_boolean_on_23ai() {
     let Some(mut conn) = connect() else { return };
@@ -500,9 +501,24 @@ fn booleans_use_native_boolean_on_23ai() {
     .unwrap();
     ingest(&mut conn, IngestMode::Create, table, batch).unwrap();
     let declared = conn.get_table_schema(None, None, table).unwrap();
-    assert_eq!(declared.field(0).data_type(), &DataType::Boolean);
+    let (data_type, true_rows) = if is_23ai() {
+        (DataType::Boolean, "flag")
+    } else {
+        (DataType::Int8, "flag = 1")
+    };
+    assert_eq!(declared.field(0).data_type(), &data_type);
     assert_eq!(
-        count(&mut conn, &format!("SELECT 1 FROM {table} WHERE flag")),
+        count(
+            &mut conn,
+            &format!("SELECT 1 FROM {table} WHERE {true_rows}")
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            &mut conn,
+            &format!("SELECT 1 FROM {table} WHERE flag IS NULL")
+        ),
         1
     );
     drop_table(&mut conn, table);
@@ -626,7 +642,8 @@ fn statement_switches_from_ingest_to_query() {
 }
 
 /// Vectors, durations and intervals use the row-bind path (one round trip
-/// per chunk) and get matching Oracle column types.
+/// per chunk) and get matching Oracle column types. Vectors need Oracle
+/// Database 23ai.
 #[test]
 fn ingests_vectors_and_intervals() {
     use arrow_array::types::{DurationMicrosecondType, Float32Type, IntervalYearMonthType};
@@ -637,37 +654,42 @@ fn ingests_vectors_and_intervals() {
     let Some(mut conn) = connect() else { return };
     let table = "ORKIDEA_I_VECTORS";
     drop_table(&mut conn, table);
-    let item = Arc::new(Field::new("item", DataType::Float32, false));
-    let embeddings = FixedSizeListArray::try_new(
-        item.clone(),
-        3,
-        Arc::new(Float32Array::from(vec![
-            1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 4.0, 5.0, 6.0,
-        ])),
-        Some(vec![true, false, true].into()),
-    )
-    .unwrap();
-    let batch = RecordBatch::try_new(
-        Arc::new(Schema::new(vec![
+    let mut fields = vec![
+        Field::new("elapsed", DataType::Duration(TimeUnit::Microsecond), true),
+        Field::new(
+            "term",
+            DataType::Interval(arrow_schema::IntervalUnit::YearMonth),
+            true,
+        ),
+    ];
+    let mut columns = vec![
+        Arc::new(DurationMicrosecondArray::from(vec![
+            Some(90_061_500_000),
+            None,
+            Some(-1),
+        ])) as ArrayRef,
+        Arc::new(IntervalYearMonthArray::from(vec![Some(27), Some(-3), None])) as ArrayRef,
+    ];
+    let vectors = is_23ai();
+    if vectors {
+        let item = Arc::new(Field::new("item", DataType::Float32, false));
+        let embeddings = FixedSizeListArray::try_new(
+            item.clone(),
+            3,
+            Arc::new(Float32Array::from(vec![
+                1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 4.0, 5.0, 6.0,
+            ])),
+            Some(vec![true, false, true].into()),
+        )
+        .unwrap();
+        // First, so the INSERT has to move it after the other binds.
+        fields.insert(
+            0,
             Field::new("embedding", DataType::FixedSizeList(item, 3), true),
-            Field::new("elapsed", DataType::Duration(TimeUnit::Microsecond), true),
-            Field::new(
-                "term",
-                DataType::Interval(arrow_schema::IntervalUnit::YearMonth),
-                true,
-            ),
-        ])),
-        vec![
-            Arc::new(embeddings) as ArrayRef,
-            Arc::new(DurationMicrosecondArray::from(vec![
-                Some(90_061_500_000),
-                None,
-                Some(-1),
-            ])) as ArrayRef,
-            Arc::new(IntervalYearMonthArray::from(vec![Some(27), Some(-3), None])) as ArrayRef,
-        ],
-    )
-    .unwrap();
+        );
+        columns.insert(0, Arc::new(embeddings) as ArrayRef);
+    }
+    let batch = RecordBatch::try_new(Arc::new(Schema::new(fields)), columns).unwrap();
     assert_eq!(
         ingest(&mut conn, IngestMode::Create, table, batch).unwrap(),
         Some(3)
@@ -683,25 +705,34 @@ fn ingests_vectors_and_intervals() {
             .cloned()
             .unwrap()
     };
-    assert_eq!(type_name("EMBEDDING"), "VECTOR(3,float32)");
     assert!(type_name("ELAPSED").starts_with("INTERVAL DAY(9) TO SECOND(6)"));
     assert!(type_name("TERM").starts_with("INTERVAL YEAR(9) TO MONTH"));
 
     let (_, batches) = query(&mut conn, &format!("SELECT * FROM {table}"));
     let b = &batches[0];
-    let vectors = b.column(0).as_fixed_size_list();
-    assert!(vectors.is_null(1));
-    let first = vectors.value(0);
-    assert_eq!(
-        first.as_primitive::<Float32Type>().values().as_ref(),
-        &[1.0, 2.0, 3.0]
-    );
-    let elapsed = b.column(1).as_primitive::<DurationMicrosecondType>();
+    let column = |name: &str| b.column(b.schema().index_of(name).unwrap()).clone();
+    let elapsed = column("ELAPSED");
+    let elapsed = elapsed.as_primitive::<DurationMicrosecondType>();
     assert_eq!(elapsed.value(0), 90_061_500_000);
     assert!(elapsed.is_null(1));
     assert_eq!(elapsed.value(2), -1);
-    let term = b.column(2).as_primitive::<IntervalYearMonthType>();
+    let term = column("TERM");
+    let term = term.as_primitive::<IntervalYearMonthType>();
     assert_eq!((term.value(0), term.value(1)), (27, -3));
+    if vectors {
+        assert_eq!(type_name("EMBEDDING"), "VECTOR(3,float32)");
+        let embedding = column("EMBEDDING");
+        let embedding = embedding.as_fixed_size_list();
+        assert!(embedding.is_null(1));
+        assert_eq!(
+            embedding
+                .value(0)
+                .as_primitive::<Float32Type>()
+                .values()
+                .as_ref(),
+            &[1.0, 2.0, 3.0]
+        );
+    }
     drop_table(&mut conn, table);
 }
 

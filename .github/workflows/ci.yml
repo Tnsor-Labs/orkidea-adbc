@@ -27,12 +27,24 @@ jobs:
       - run: cargo build --release --locked -p orkidea-adbc-ffi
 
   oracle-integration:
-    name: oracle integration (Oracle Database Free 23ai)
+    name: oracle integration (${{ matrix.database }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Oracle images, pulled at CI time and never redistributed. Pinned by
+        # digest; update deliberately. 21c XE covers servers before 23ai,
+        # whose responses and SQL differ.
+        include:
+          - database: Oracle Database Free 23ai
+            image: gvenzl/oracle-free@sha256:f5ff19033860d662c821cb04eb10483fa94f14f78eae252d054291ea07028093
+            service: FREEPDB1
+          - database: Oracle Database XE 21c
+            image: gvenzl/oracle-xe@sha256:ecdf4302ac3d134e1bac5ef6e0c223c2d0f4d4d2b6d551aa79b2346f1ab8f792
+            service: XEPDB1
     env:
-      # Oracle Database Free, pulled at CI time and never redistributed.
-      # Pinned by digest; update deliberately.
-      ORACLE_IMAGE: gvenzl/oracle-free@sha256:f5ff19033860d662c821cb04eb10483fa94f14f78eae252d054291ea07028093
+      ORACLE_IMAGE: ${{ matrix.image }}
+      ORACLE_SERVICE: ${{ matrix.service }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -44,7 +56,7 @@ jobs:
           python-version: |
             3.10
             3.14
-      - name: Start Oracle Database Free
+      - name: Start Oracle Database
         run: |
           set -euo pipefail
           password="$(openssl rand -hex 16)"
@@ -55,8 +67,8 @@ jobs:
             "${ORACLE_IMAGE}"
           {
             echo "ORACLE_ADMIN_PASSWORD=${password}"
-            echo "ORKIDEA_ADBC_URI=oracle://orkidea_test:${password}@127.0.0.1:1521/FREEPDB1"
-            echo "ORKIDEA_ADBC_ADMIN_URI=oracle://sys:${password}@127.0.0.1:1521/FREEPDB1"
+            echo "ORKIDEA_ADBC_URI=oracle://orkidea_test:${password}@127.0.0.1:1521/${ORACLE_SERVICE}"
+            echo "ORKIDEA_ADBC_ADMIN_URI=oracle://sys:${password}@127.0.0.1:1521/${ORACLE_SERVICE}"
           } >> "${GITHUB_ENV}"
       - name: Build tests while the database starts
         run: cargo test --workspace --locked --no-run
@@ -72,7 +84,7 @@ jobs:
           exit 1
       - name: Grant test privileges
         run: |
-          docker exec -i oracle sqlplus -s -L "sys/${ORACLE_ADMIN_PASSWORD}@FREEPDB1 as sysdba" <<'SQL'
+          docker exec -i oracle sqlplus -s -L "sys/${ORACLE_ADMIN_PASSWORD}@${ORACLE_SERVICE} as sysdba" <<'SQL'
           WHENEVER SQLERROR EXIT FAILURE
           GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE PROCEDURE,
                 CREATE MATERIALIZED VIEW, CREATE SEQUENCE TO orkidea_test;

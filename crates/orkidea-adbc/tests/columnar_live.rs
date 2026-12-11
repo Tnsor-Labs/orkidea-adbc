@@ -50,6 +50,7 @@ fn read_both_ways(sql: &str, options: &[(&str, OptionValue)]) -> Vec<RecordBatch
     by_columns
 }
 
+/// A query with every type columnar fetching reads, from `all_types`.
 const ALL_TYPES: &str = "
     SELECT
         CAST(level AS NUMBER(10)) AS id,
@@ -70,7 +71,7 @@ const ALL_TYPES: &str = "
         FROM_TZ(TIMESTAMP '2025-01-01 10:00:00', '+02:00') + NUMTODSINTERVAL(level, 'MINUTE') AS tstz,
         CAST(FROM_TZ(TIMESTAMP '2025-01-01 23:30:00.5', '+02:00') + NUMTODSINTERVAL(level, 'MINUTE')
             AS TIMESTAMP WITH LOCAL TIME ZONE) AS tsltz,
-        MOD(level, 2) = 0 AS flag,
+        {flag}
         CASE WHEN MOD(level, 6) = 0 THEN NULL
             ELSE NUMTODSINTERVAL(level * 1.5 - 2000, 'SECOND') END AS ids,
         CAST(NUMTODSINTERVAL(level, 'DAY') AS INTERVAL DAY(9) TO SECOND(0)) AS days,
@@ -81,10 +82,20 @@ const ALL_TYPES: &str = "
     FROM dual CONNECT BY level <= 3000
     ORDER BY id";
 
+/// `ALL_TYPES`, with its BOOLEAN column on Oracle Database 23ai and later.
+fn all_types() -> String {
+    let flag = if is_23ai() {
+        "MOD(level, 2) = 0 AS flag,"
+    } else {
+        ""
+    };
+    ALL_TYPES.replace("{flag}", flag)
+}
+
 #[test]
 fn every_type_reads_as_rows_do() {
     let batches = read_both_ways(
-        ALL_TYPES,
+        &all_types(),
         &[
             ("oracle.batch_size", OptionValue::Int(1000)),
             ("oracle.fetch_array_size", OptionValue::Int(700)),
@@ -103,7 +114,7 @@ fn every_type_reads_as_rows_do() {
 fn fetches_larger_than_batches_carry_over() {
     // Each fetch holds several batches, and the execute's rows come first.
     read_both_ways(
-        ALL_TYPES,
+        &all_types(),
         &[
             ("oracle.batch_size", OptionValue::Int(64)),
             ("oracle.fetch_array_size", OptionValue::Int(1000)),
@@ -114,7 +125,7 @@ fn fetches_larger_than_batches_carry_over() {
 
 #[test]
 fn defaults_and_one_batch() {
-    read_both_ways(ALL_TYPES, &[]);
+    read_both_ways(&all_types(), &[]);
     read_both_ways("SELECT CAST(42 AS NUMBER(5)) AS n, 'x' AS s FROM dual", &[]);
     read_both_ways(
         "SELECT CAST(1 AS NUMBER(5)) AS n FROM dual WHERE 1 = 0",
@@ -225,21 +236,29 @@ fn rowids_of_heap_and_index_organized_tables() {
 
 #[test]
 fn json_and_vectors() {
+    // JSON is native from Oracle Database 21c, VECTOR from 23ai.
+    let vectors = if is_23ai() {
+        "CASE WHEN MOD(level, 7) = 0 THEN NULL
+              ELSE TO_VECTOR('[' || level || ',2.5,-1]', 3, FLOAT32) END AS v32,
+         TO_VECTOR('[' || level || ',1]', 2, FLOAT64) AS v64,
+         TO_VECTOR('[' || MOD(level, 100) || ',-3,7,0]', 4, INT8) AS v8,
+         TO_VECTOR('[' || level || ',' || (level + 1) || ']', *, FLOAT64) AS flexible,
+         TO_VECTOR('[' || MOD(level, 256) || ',' || MOD(level * 7, 256) || ']', 16, BINARY)
+             AS bits,"
+    } else {
+        ""
+    };
     read_both_ways(
-        "SELECT CAST(level AS NUMBER(9)) AS id,
-                CASE WHEN MOD(level, 5) = 0 THEN NULL
-                     ELSE JSON('{\"n\":' || level || ',\"tags\":[\"a\",\"b\"],\"x\":1.5,\"nested\":{\"ok\":true}}')
-                END AS doc,
-                CASE WHEN MOD(level, 7) = 0 THEN NULL
-                     ELSE TO_VECTOR('[' || level || ',2.5,-1]', 3, FLOAT32) END AS v32,
-                TO_VECTOR('[' || level || ',1]', 2, FLOAT64) AS v64,
-                TO_VECTOR('[' || MOD(level, 100) || ',-3,7,0]', 4, INT8) AS v8,
-                TO_VECTOR('[' || level || ',' || (level + 1) || ']', *, FLOAT64) AS flexible,
-                TO_VECTOR('[' || MOD(level, 256) || ',' || MOD(level * 7, 256) || ']', 16, BINARY)
-                    AS bits,
-                CASE WHEN MOD(level, 3) = 0 THEN NULL
-                     ELSE TO_NCLOB(N'nclob ä ' || level) END AS ncl
-         FROM dual CONNECT BY level <= 2500 ORDER BY id",
+        &format!(
+            "SELECT CAST(level AS NUMBER(9)) AS id,
+                    CASE WHEN MOD(level, 5) = 0 THEN NULL
+                         ELSE JSON('{{\"n\":' || level || ',\"tags\":[\"a\",\"b\"],\"x\":1.5,\"nested\":{{\"ok\":true}}}}')
+                    END AS doc,
+                    {vectors}
+                    CASE WHEN MOD(level, 3) = 0 THEN NULL
+                         ELSE TO_NCLOB(N'nclob ä ' || level) END AS ncl
+             FROM dual CONNECT BY level <= 2500 ORDER BY id"
+        ),
         &[("oracle.batch_size", OptionValue::Int(1000))],
     );
 }
@@ -248,20 +267,26 @@ fn json_and_vectors() {
 fn json_documents_of_every_shape() {
     // Typed scalars (JSON_OBJECT ... RETURNING JSON keeps them), a scalar
     // document, nesting, escapes, Unicode, and an object with more field names
-    // than one byte numbers.
+    // than one byte numbers. A boolean member needs Oracle Database 23ai.
+    let yes = if is_23ai() {
+        ", 'yes' VALUE level > 5"
+    } else {
+        ""
+    };
     read_both_ways(
-        "SELECT CAST(level AS NUMBER(9)) AS id,
+        &"SELECT CAST(level AS NUMBER(9)) AS id,
                 JSON_OBJECT('ts' VALUE TIMESTAMP '2025-01-02 03:04:05.678' + NUMTODSINTERVAL(level, 'SECOND'),
                             'day' VALUE DATE '2025-01-01' + level,
                             'raw' VALUE HEXTORAW('0AFF' || TO_CHAR(MOD(level, 256), 'FM0X')),
                             'dbl' VALUE TO_BINARY_DOUBLE(level / 8),
                             'ivl' VALUE NUMTODSINTERVAL(level, 'MINUTE'),
                             'txt' VALUE 'quote \" back \\ tab ' || CHR(9) || ' é 😀 ' || level,
-                            'nul' VALUE NULL, 'yes' VALUE level > 5
+                            'nul' VALUE NULL{yes}
                             ABSENT ON NULL RETURNING JSON) AS typed,
                 JSON('[1,[2,[3,{\"deep\":[{},[]]}]],{\"z\":1,\"a\":2,\"m\":{\"y\":0,\"b\":1}}]') AS nested,
                 JSON_SCALAR(level * 1.5) AS scalar
-         FROM dual CONNECT BY level <= 1200 ORDER BY id",
+         FROM dual CONNECT BY level <= 1200 ORDER BY id"
+            .replace("{yes}", yes),
         &[("oracle.batch_size", OptionValue::Int(500))],
     );
     read_both_ways(
