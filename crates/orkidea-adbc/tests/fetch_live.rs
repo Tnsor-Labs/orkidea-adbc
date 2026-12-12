@@ -20,7 +20,7 @@ use arrow_array::types::{
     Int8Type, IntervalYearMonthType, TimestampMicrosecondType, TimestampMillisecondType,
     TimestampNanosecondType, TimestampSecondType,
 };
-use arrow_array::{Array, Int64Array, RecordBatch, StringArray};
+use arrow_array::{Array, BooleanArray, Int64Array, RecordBatch, StringArray};
 use arrow_schema::{DataType, Field, IntervalUnit, Schema, TimeUnit};
 
 mod common;
@@ -681,4 +681,74 @@ fn queries_run_again_after_another_session_invalidates_them() {
         exec(&mut other, "DROP INDEX ork_invalidated_id");
     }
     drop_table(&mut other, "ork_invalidated");
+}
+
+#[test]
+fn boolean_parameters_bind_on_every_version() {
+    // SQL before Oracle Database 23ai has no BOOLEAN: Boolean parameters bind
+    // there as 1 and 0, while PL/SQL keeps its own BOOLEAN.
+    let Some(mut conn) = connect() else { return };
+    let flag_type = if is_23ai() { "BOOLEAN" } else { "NUMBER(1)" };
+    drop_table(&mut conn, "ork_bool_params");
+    exec(
+        &mut conn,
+        &format!("CREATE TABLE ork_bool_params (id NUMBER(9), flag {flag_type})"),
+    );
+    let params = |ids: Vec<i64>, flags: Vec<Option<bool>>| {
+        RecordBatch::try_new(
+            Arc::new(Schema::new(vec![
+                Field::new("id", DataType::Int64, false),
+                Field::new("flag", DataType::Boolean, true),
+            ])),
+            vec![
+                Arc::new(Int64Array::from(ids)),
+                Arc::new(BooleanArray::from(flags)),
+            ],
+        )
+        .unwrap()
+    };
+    let run = |conn: &mut OracleConnection, sql: &str, batch: RecordBatch| {
+        let mut stmt = conn.new_statement().unwrap();
+        stmt.set_sql_query(sql).unwrap();
+        stmt.bind(batch).unwrap();
+        stmt.execute_update().unwrap()
+    };
+
+    let inserted = run(
+        &mut conn,
+        "INSERT INTO ork_bool_params VALUES (:id, :flag)",
+        params(vec![1, 2, 3], vec![Some(true), Some(false), None]),
+    );
+    assert_eq!(inserted, Some(3));
+
+    let mut stmt = conn.new_statement().unwrap();
+    stmt.set_sql_query("SELECT id FROM ork_bool_params WHERE flag = :flag ORDER BY id")
+        .unwrap();
+    for (flag, expected) in [(true, 1), (false, 2)] {
+        let batch = RecordBatch::try_new(
+            Arc::new(Schema::new(vec![Field::new(
+                "flag",
+                DataType::Boolean,
+                false,
+            )])),
+            vec![Arc::new(BooleanArray::from(vec![flag]))],
+        )
+        .unwrap();
+        stmt.bind(batch).unwrap();
+        let ids: Vec<i32> = stmt
+            .execute()
+            .unwrap()
+            .flat_map(|b| {
+                let b = b.unwrap();
+                let ids = b.column(0).as_primitive::<Int32Type>();
+                (0..ids.len()).map(|i| ids.value(i)).collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(ids, [expected], "flag = {flag}");
+    }
+
+    // A PL/SQL BOOLEAN takes the parameter natively: raises unless it is TRUE.
+    let plsql = "BEGIN IF :id = 1 AND NOT :flag THEN RAISE_APPLICATION_ERROR(-20001, 'not bound as TRUE'); END IF; END;";
+    run(&mut conn, plsql, params(vec![1], vec![Some(true)]));
+    drop_table(&mut conn, "ork_bool_params");
 }

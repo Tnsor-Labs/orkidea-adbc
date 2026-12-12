@@ -509,12 +509,19 @@ fn name_order(bind_names: &[String], schema: &Schema) -> Result<Vec<usize>> {
 /// Orders `batch` for binding to `placeholders` (see [`BindMode`]). Bound by
 /// name, a field is bound once for each use of its placeholder, so SQL that
 /// repeats `:v` takes one `v`. Bound by position, the batch is used as it
-/// is: one field per bind, as ADBC specifies.
+/// is: one field per bind, as ADBC specifies. With `numeric_booleans`,
+/// Boolean fields bind as 1 and 0 (see [`crate::ingest::booleans_as_numbers`]).
 pub(crate) fn for_binds(
     placeholders: &Placeholders,
     batch: RecordBatch,
     mode: BindMode,
+    numeric_booleans: bool,
 ) -> Result<RecordBatch> {
+    let batch = if numeric_booleans {
+        crate::ingest::booleans_as_numbers(batch)?
+    } else {
+        batch
+    };
     let by_name = match mode {
         BindMode::Auto => auto_order(&placeholders.names, &batch.schema()),
         BindMode::ByName => Some(name_order(&placeholders.names, &batch.schema())?),
@@ -647,37 +654,53 @@ mod tests {
     fn by_name_binds_a_field_for_each_use() {
         let sql = repeating(&["A", "B"], &["A", "B", "A"]);
         for mode in [BindMode::Auto, BindMode::ByName] {
-            let bound = for_binds(&sql, named(&["b", "a"]), mode).unwrap();
+            let bound = for_binds(&sql, named(&["b", "a"]), mode, false).unwrap();
             assert_eq!(field_names(&bound), ["a", "b", "a"]);
             assert_eq!(values(&bound), [1, 0, 1]);
         }
         // In order already, a repeat still needs its own column.
-        let bound = for_binds(&sql, named(&["a", "b"]), BindMode::ByName).unwrap();
+        let bound = for_binds(&sql, named(&["a", "b"]), BindMode::ByName, false).unwrap();
         assert_eq!(values(&bound), [0, 1, 0]);
     }
 
     #[test]
     fn by_position_takes_a_field_for_each_use() {
         let sql = repeating(&["A"], &["A", "A"]);
-        let bound = for_binds(&sql, named(&["p1", "p2"]), BindMode::Auto).unwrap();
+        let bound = for_binds(&sql, named(&["p1", "p2"]), BindMode::Auto, false).unwrap();
         assert_eq!(values(&bound), [0, 1]);
-        let bound = for_binds(&sql, named(&["x", "y"]), BindMode::ByPosition).unwrap();
+        let bound = for_binds(&sql, named(&["x", "y"]), BindMode::ByPosition, false).unwrap();
         assert_eq!(values(&bound), [0, 1]);
     }
 
     #[test]
     fn auto_binds_by_name_only_when_all_names_match() {
-        let reordered = for_binds(&binds(&["B", "A"]), named(&["a", "b"]), BindMode::Auto).unwrap();
+        let reordered = for_binds(
+            &binds(&["B", "A"]),
+            named(&["a", "b"]),
+            BindMode::Auto,
+            false,
+        )
+        .unwrap();
         assert_eq!(field_names(&reordered), ["b", "a"]);
-        let positional =
-            for_binds(&binds(&["1", "2"]), named(&["a", "b"]), BindMode::Auto).unwrap();
+        let positional = for_binds(
+            &binds(&["1", "2"]),
+            named(&["a", "b"]),
+            BindMode::Auto,
+            false,
+        )
+        .unwrap();
         assert_eq!(field_names(&positional), ["a", "b"]);
     }
 
     #[test]
     fn by_name_requires_a_one_to_one_match() {
-        let reordered =
-            for_binds(&binds(&["B", "A"]), named(&["a", "b"]), BindMode::ByName).unwrap();
+        let reordered = for_binds(
+            &binds(&["B", "A"]),
+            named(&["a", "b"]),
+            BindMode::ByName,
+            false,
+        )
+        .unwrap();
         assert_eq!(field_names(&reordered), ["b", "a"]);
         for (placeholders, fields, message) in [
             (
@@ -696,7 +719,8 @@ mod tests {
                 "several bound parameters match",
             ),
         ] {
-            let err = for_binds(&binds(placeholders), named(fields), BindMode::ByName).unwrap_err();
+            let err = for_binds(&binds(placeholders), named(fields), BindMode::ByName, false)
+                .unwrap_err();
             assert_eq!(err.status, Status::InvalidArguments);
             assert!(err.message.contains(message), "{}", err.message);
         }
@@ -708,6 +732,7 @@ mod tests {
             &binds(&["B", "A"]),
             named(&["a", "b"]),
             BindMode::ByPosition,
+            false,
         )
         .unwrap();
         assert_eq!(field_names(&kept), ["a", "b"]);

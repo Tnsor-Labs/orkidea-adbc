@@ -84,6 +84,19 @@ pub(crate) fn open_cursor(
         .map_err(from_oracle)
 }
 
+/// The bind placeholders of `sql` (client-side; no round trip), and whether
+/// it binds Boolean parameters as 1 and 0: SQL before Oracle Database 23ai
+/// has no BOOLEAN, while PL/SQL has.
+fn bind_plan(conn: &oracledb::Connection, sql: &str) -> Result<(Placeholders, bool)> {
+    let stmt = conn
+        .statement(sql)
+        .map_err(from_oracle)?
+        .build()
+        .map_err(from_oracle)?;
+    let numeric_booleans = !stmt.is_plsql() && conn.version().map_err(from_oracle)?.0 < 23;
+    Ok((Placeholders::of(&stmt), numeric_booleans))
+}
+
 /// Runs array DML for every bound batch, in chunks, under a savepoint so a
 /// failure leaves no partial effects. Returns the total rows affected.
 fn execute_batches(
@@ -357,11 +370,15 @@ impl OracleStatement {
     fn ordered_params(&mut self, sql: &str) -> Result<Option<RecordBatch>> {
         match self.bound_params()? {
             None => Ok(None),
-            Some(batch) => Ok(Some(for_binds(
-                &self.placeholders(sql)?,
-                batch,
-                self.bind_mode,
-            )?)),
+            Some(batch) => {
+                let (placeholders, numeric_booleans) = bind_plan(&*self.state.lock()?, sql)?;
+                Ok(Some(for_binds(
+                    &placeholders,
+                    batch,
+                    self.bind_mode,
+                    numeric_booleans,
+                )?))
+            }
         }
     }
 
@@ -590,18 +607,11 @@ impl OracleStatement {
                 .map_err(from_oracle)?
                 .rows_affected(),
             Some((_, batches)) => {
-                let placeholders = {
-                    let stmt = conn
-                        .statement(sql)
-                        .map_err(from_oracle)?
-                        .build()
-                        .map_err(from_oracle)?;
-                    Placeholders::of(&stmt)
-                };
+                let (placeholders, numeric_booleans) = bind_plan(&conn, sql)?;
                 let mode = self.bind_mode;
-                let batches: BatchIter = Box::new(
-                    batches.map(move |b| b.and_then(|b| for_binds(&placeholders, b, mode))),
-                );
+                let batches: BatchIter = Box::new(batches.map(move |b| {
+                    b.and_then(|b| for_binds(&placeholders, b, mode, numeric_booleans))
+                }));
                 execute_batches(&conn, sql, batches, self.batch_size)?
             }
         };

@@ -13,6 +13,14 @@ pushed (see [docs/release.md](docs/release.md)).
 
 ## [Unreleased]
 
+### Queries
+
+- **Boolean parameters bind in SQL on Oracle Database 21c and older** --
+  @hc12r. They were bound as BOOLEAN, which SQL there does not have, so a
+  query or DML statement with one failed with ORA-00932. In SQL they now
+  bind as 1, 0, or NULL, as ingest loads them; PL/SQL still binds them as
+  its own BOOLEAN.
+
 ## [0.5.3] - 2026-12-11
 
 Orkidea 0.5.3 is fast on Oracle Database 21c and older, where large results

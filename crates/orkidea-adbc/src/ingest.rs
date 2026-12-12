@@ -228,9 +228,9 @@ fn numeric_booleans(schema: &Schema) -> Schema {
     Schema::new_with_metadata(fields, schema.metadata().clone())
 }
 
-/// Before Oracle Database 23ai, SQL has no BOOLEAN binds: Boolean columns are
-/// created as `NUMBER(1)` and loaded as 1, 0, or NULL.
-fn booleans_as_numbers(batch: RecordBatch) -> Result<RecordBatch> {
+/// Before Oracle Database 23ai, SQL has no BOOLEAN binds: Boolean columns
+/// bind as 1, 0, or NULL. Ingestion creates them as `NUMBER(1)`.
+pub(crate) fn booleans_as_numbers(batch: RecordBatch) -> Result<RecordBatch> {
     let columns: Vec<ArrayRef> = batch
         .columns()
         .iter()
