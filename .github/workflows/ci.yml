@@ -59,7 +59,8 @@ jobs:
       - name: Start Oracle Database
         run: |
           set -euo pipefail
-          password="$(openssl rand -hex 16)"
+          # 30 characters: passwords before 23ai are limited to 30 bytes.
+          password="$(openssl rand -hex 15)"
           echo "::add-mask::${password}"
           docker run -d --name oracle -p 127.0.0.1:1521:1521 \
             -e ORACLE_PASSWORD="${password}" \
