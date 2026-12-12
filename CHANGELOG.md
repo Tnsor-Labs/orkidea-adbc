@@ -13,16 +13,26 @@ pushed (see [docs/release.md](docs/release.md)).
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-11
+
+Orkidea 0.5.3 is fast on Oracle Database 21c and older, where large results
+took up to ten times as long as with python-oracledb. It fixes queries with
+LOB, JSON, or VECTOR columns that failed after their cursor was invalidated,
+Boolean ingest before 23ai, and partitioned queries that end with a
+semicolon. It is tested in Rust and Python against Oracle Database 23ai Free
+and Oracle Database 21c XE.
+
 ### Queries
 
-- **Large results from Oracle Database 21c and older are fast again** --
+- **Large results from Oracle Database 21c and older are fast** --
   @hc12r. Before 26ai, Oracle does not mark where a response ends, so the
   client tries to decode it and asks for more packets when it runs out.
   oracledb then decoded the whole response again from its start, so a
   fetch took time in proportion to the square of its size. On Oracle
   Database 21c XE, 300,000 rows of 12 columns took 20.7 s, against 1.9 s
-  with python-oracledb. oracledb now resumes from the last message it
-  decoded (oracle/rust-oracledb#89), and the driver is built on that.
+  with python-oracledb; they now take 1.8 s. oracledb now resumes from the
+  last message it decoded (oracle/rust-oracledb#89), and the driver is
+  built on that.
   Oracle Database 23ai and later were not affected.
 - **Queries with LOB columns run again after their cursor is invalidated**
   -- @hc12r. When another session invalidated the cursor of a cached query
@@ -528,7 +538,8 @@ still change between minor releases; each change will be listed here.
 - pyarrow publishes no Windows arm64 wheels, so there the Python DB-API needs
   a pyarrow built from source. The low-level API works without it.
 
-[Unreleased]: https://github.com/Tnsor-Labs/orkidea-adbc/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/Tnsor-Labs/orkidea-adbc/compare/v0.5.3...HEAD
+[0.5.3]: https://github.com/Tnsor-Labs/orkidea-adbc/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/Tnsor-Labs/orkidea-adbc/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/Tnsor-Labs/orkidea-adbc/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/Tnsor-Labs/orkidea-adbc/compare/v0.4.1...v0.5.0
