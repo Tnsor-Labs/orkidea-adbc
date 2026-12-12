@@ -13,6 +13,11 @@ pushed (see [docs/release.md](docs/release.md)).
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-12
+
+A fix for Boolean parameters on Oracle Database 21c and older, found by
+running the DuckDB extension's tests against XE 21c.
+
 ### Queries
 
 - **Boolean parameters bind in SQL on Oracle Database 21c and older** --
@@ -546,7 +551,8 @@ still change between minor releases; each change will be listed here.
 - pyarrow publishes no Windows arm64 wheels, so there the Python DB-API needs
   a pyarrow built from source. The low-level API works without it.
 
-[Unreleased]: https://github.com/Tnsor-Labs/orkidea-adbc/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/Tnsor-Labs/orkidea-adbc/compare/v0.5.4...HEAD
+[0.5.4]: https://github.com/Tnsor-Labs/orkidea-adbc/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/Tnsor-Labs/orkidea-adbc/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/Tnsor-Labs/orkidea-adbc/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/Tnsor-Labs/orkidea-adbc/compare/v0.5.0...v0.5.1
