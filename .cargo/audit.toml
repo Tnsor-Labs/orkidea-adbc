@@ -1,5 +1,6 @@
 # cargo audit settings; keep in step with deny.toml.
 [advisories]
 # chrono is unmaintained (all versions). It comes in only through arrow-array
-# and oracledb; drop this once both have moved off it.
+# (oracledb made it optional); drop this once Arrow has moved off it
+# (apache/arrow-rs#9183).
 ignore = ["RUSTSEC-2026-0543"]

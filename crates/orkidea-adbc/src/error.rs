@@ -71,7 +71,9 @@ pub(crate) fn from_oracle(err: OracleError) -> AdbcError {
         | ErrorKind::TnsAliasNotFound(_, _)
         | ErrorKind::NoConfigDir
         | ErrorKind::IfileCycleDetected(_, _) => (Status::InvalidArguments, 0),
-        ErrorKind::ListenerRefusedConnection(_, _, _, _) => (Status::IO, 0),
+        ErrorKind::ListenerRefusedConnection(_, _, _, _) | ErrorKind::NoResolvedHosts => {
+            (Status::IO, 0)
+        }
         ErrorKind::CallTimeoutExceeded => (Status::Timeout, 0),
         ErrorKind::DeadConnection | ErrorKind::UnableToRecover => (Status::IO, 0),
         ErrorKind::TlsOperation | ErrorKind::StreamOperation | ErrorKind::PemFileOperation => {
@@ -91,12 +93,14 @@ pub(crate) fn from_oracle(err: OracleError) -> AdbcError {
         | ErrorKind::MissingBindValue(_)
         | ErrorKind::InvalidColumnIndex(_)
         | ErrorKind::InvalidColumnName(_)
-        | ErrorKind::NameHasEmbeddedQuotes => (Status::InvalidArguments, 0),
+        | ErrorKind::NameHasEmbeddedQuotes
+        | ErrorKind::InvalidAssociativeArrayIndex(_)
+        | ErrorKind::InvalidCollectionIndex(_) => (Status::InvalidArguments, 0),
         ErrorKind::NotImplemented(_)
         | ErrorKind::UnsupportedDbType(_)
         | ErrorKind::OperationNotSupportedOnBfile
         | ErrorKind::OperationOnlySupportedOnBfile => (Status::NotImplemented, 0),
-        ErrorKind::LockPoisoned => (Status::Internal, 0),
+        ErrorKind::LockPoisoned | ErrorKind::InternalError(_) => (Status::Internal, 0),
         ErrorKind::NotConnected | ErrorKind::PoolNotOpen => (Status::InvalidState, 0),
         _ => (Status::Internal, 0),
     };

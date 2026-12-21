@@ -151,6 +151,55 @@ fn ref_cursor_out_bind_streams_its_rows() {
 }
 
 #[test]
+fn ref_cursor_out_bind_returns_lob_columns() {
+    // oracledb before oracle/rust-oracledb#113 failed with ORA-03146 here.
+    let Some(mut conn) = connect() else { return };
+    exec(
+        &mut conn,
+        "CREATE OR REPLACE PROCEDURE orkidea_p_lobs(p_rows OUT SYS_REFCURSOR) AS
+         BEGIN
+             OPEN p_rows FOR
+                 SELECT level AS n,
+                        TO_CLOB('clob ' || level) AS c,
+                        TO_BLOB(HEXTORAW('0A0B' || TO_CHAR(level, 'FM0X'))) AS b
+                   FROM dual CONNECT BY level <= 3
+                  ORDER BY n;
+         END;",
+    );
+    let params = RecordBatch::try_new(
+        Arc::new(Schema::new(vec![bind_type(
+            Field::new("rows", DataType::Null, true),
+            "CURSOR",
+        )])),
+        vec![Arc::new(NullArray::new(1)) as ArrayRef],
+    )
+    .unwrap();
+    let batches = run(&mut conn, "BEGIN orkidea_p_lobs(:1); END;", Some(params));
+    assert_eq!(total_rows(&batches), 3);
+    let clobs: Vec<String> = batches
+        .iter()
+        .flat_map(|b| {
+            let c = b.column(1).as_string::<i64>();
+            (0..c.len())
+                .map(|i| c.value(i).to_string())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(clobs, ["clob 1", "clob 2", "clob 3"]);
+    let blobs: Vec<Vec<u8>> = batches
+        .iter()
+        .flat_map(|b| {
+            let c = b.column(2).as_binary::<i64>();
+            (0..c.len())
+                .map(|i| c.value(i).to_vec())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(blobs, [vec![10, 11, 1], vec![10, 11, 2], vec![10, 11, 3]]);
+    exec(&mut conn, "DROP PROCEDURE orkidea_p_lobs");
+}
+
+#[test]
 fn dml_returning_returns_rows() {
     let Some(mut conn) = connect() else { return };
     let table = "ORKIDEA_P_RETURNING";

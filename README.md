@@ -67,11 +67,11 @@ Each cell gives 0.5.1 → 0.5.2.
 - To build from source: Rust 1.89 or newer
 
 The driver is built on [`rust-oracledb`](https://github.com/oracle/rust-oracledb),
-Oracle's Rust driver, at its unreleased `26.0.0-beta.7` (the `main` branch)
-plus row sinks
+Oracle's Rust driver, at its unreleased `26.0.0-beta.8` (the `main` branch)
+plus a public fetch sink on its row sink
 ([oracle/rust-oracledb#85](https://github.com/oracle/rust-oracledb/issues/85)),
 which it decodes into Arrow columns with, built from the commit pinned in
-`Cargo.toml` until a release includes them.
+`Cargo.toml` until a release makes the row sink public.
 Review that dependency and its license terms before adopting Orkidea.
 
 ## Identifiers

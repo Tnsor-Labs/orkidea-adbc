@@ -13,6 +13,47 @@ pushed (see [docs/release.md](docs/release.md)).
 
 ## [Unreleased]
 
+### Queries
+
+- **LOB columns of a REF cursor are read** -- @hc12r. A PL/SQL block that
+  returned a REF cursor with a CLOB, NCLOB, or BLOB column failed with
+  "read integer of length 40 when expecting an integer of no more than
+  length 4" ([oracle/rust-oracledb#113](https://github.com/oracle/rust-oracledb/issues/113)).
+- **Out-of-range timestamps are refused** -- @hc12r. An Arrow timestamp
+  outside Oracle's range was bound anyway, and stored a value that
+  `TO_CHAR` then failed on with ORA-01877; it now gives an error
+  ([oracle/rust-oracledb#99](https://github.com/oracle/rust-oracledb/issues/99)).
+
+### Connections
+
+- **One host that does not resolve no longer stops the others** -- @hc12r.
+  In a connect descriptor with several addresses, a host name that failed
+  to resolve ended the attempt, even when another address was reachable
+  ([oracle/rust-oracledb#110](https://github.com/oracle/rust-oracledb/issues/110)).
+- **Service names with hyphens in Easy Connect strings** -- @hc12r. An
+  `oracle.connect_string` such as `host/my-service` connected to the
+  service `my`. `oracle://` URIs were not affected
+  ([oracle/rust-oracledb#115](https://github.com/oracle/rust-oracledb/issues/115)).
+- **A wallet's CA certificates are trusted** -- @hc12r. With a wallet that
+  holds a private key, the server's certificate is now also checked against
+  the wallet's certificates, so a private CA works without a separate
+  trust store ([oracle/rust-oracledb#25](https://github.com/oracle/rust-oracledb/issues/25)).
+
+### Errors
+
+- **New `oracledb` errors have ADBC statuses** -- @hc12r. No host resolved
+  gives `IO`, an invalid collection or associative array index
+  `INVALID_ARGUMENT`, and an internal error `INTERNAL`.
+
+### Dependencies
+
+- **Built on Oracle's row sink** -- @hc12r. `oracledb` now decodes fetched
+  rows through an internal row sink, added for
+  [oracle/rust-oracledb#85](https://github.com/oracle/rust-oracledb/issues/85).
+  The driver's fork of it shrinks to a public fetch sink on that row sink
+  and the JSON visitor, on oracledb's `main` branch (26.0.0-beta.8, not
+  released yet). chrono now comes in only through Arrow.
+
 ## [0.5.4] - 2026-12-12
 
 A fix for Boolean parameters on Oracle Database 21c and older, found by

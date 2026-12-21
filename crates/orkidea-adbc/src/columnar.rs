@@ -14,7 +14,7 @@
 //! into column buffers, without building `oracledb` rows.
 //!
 //! `oracledb`'s [`Cursor::fetch_into`] hands each value of a fetched row to a
-//! [`RowSink`] as the bytes it arrived as. [`Columns`] decodes them into one
+//! [`FetchSink`] as the bytes it arrived as. [`Columns`] decodes them into one
 //! buffer per column, which become Arrow arrays. It takes every column type
 //! the driver reads; a cursor with another column (never planned, since such
 //! a query is refused) would be read as rows.
@@ -33,9 +33,10 @@ use arrow_array::{
 };
 use arrow_buffer::{i256, BooleanBuffer, Buffer, NullBuffer, OffsetBuffer, ScalarBuffer};
 use arrow_schema::{DataType, TimeUnit};
+use oracledb::sink::{FetchSink, SinkValue};
 use oracledb::{
     Cursor, JsonValue, Metadata, OracleIntervalDS, OracleIntervalYM, OracleNumber, OracleTimestamp,
-    Row, RowSink, Vector, WireValue,
+    Row, Vector,
 };
 
 use crate::convert;
@@ -254,22 +255,6 @@ impl Values {
         }
     }
 
-    fn truncate(&mut self, rows: usize) {
-        match self {
-            Self::I64(v) => v.truncate(rows),
-            Self::F32(v) => v.truncate(rows),
-            Self::F64(v) => v.truncate(rows),
-            Self::I128(v) => v.truncate(rows),
-            Self::I256(v) => v.truncate(rows),
-            Self::Bool(v) => v.truncate(rows),
-            Self::Vectors(v) => v.truncate(rows),
-            Self::Bytes { data, ends } => {
-                ends.truncate(rows);
-                data.truncate(ends.last().copied().unwrap_or(0));
-            }
-        }
-    }
-
     /// Removes the first `rows` values and returns them.
     fn take_front(&mut self, rows: usize) -> Self {
         fn split<T>(v: &mut Vec<T>, rows: usize) -> Vec<T> {
@@ -311,8 +296,8 @@ struct Column {
 }
 
 impl Column {
-    fn push(&mut self, value: WireValue<'_>) -> Result<()> {
-        if matches!(value, WireValue::Null) {
+    fn push(&mut self, value: SinkValue<'_>) -> Result<()> {
+        if matches!(value, SinkValue::Null) {
             self.values.push_null();
             self.valid.push(false);
             return Ok(());
@@ -321,7 +306,7 @@ impl Column {
             (
                 Values::I64(v),
                 Kind::Int8 | Kind::Int16 | Kind::Int32 | Kind::Int64,
-                WireValue::Number(bytes),
+                SinkValue::Number(bytes),
             ) => {
                 let (min, max) = int_range(self.kind);
                 match scaled_number(bytes, 0).filter(|n| (min..=max).contains(n)) {
@@ -331,7 +316,7 @@ impl Column {
                             format!(
                                 "column {:?}: NUMBER value {} does not fit in {:?}",
                                 self.name,
-                                WireValue::number(bytes),
+                                SinkValue::number(bytes),
                                 self.kind
                             ),
                             Status::InvalidData,
@@ -339,8 +324,8 @@ impl Column {
                     }
                 }
             }
-            (Values::F32(v), _, WireValue::BinaryFloat(f)) => v.push(f),
-            (Values::F32(v), _, WireValue::Number(bytes)) => {
+            (Values::F32(v), _, SinkValue::BinaryFloat(f)) => v.push(f),
+            (Values::F32(v), _, SinkValue::Number(bytes)) => {
                 v.push(number_text(bytes).parse().map_err(|e| {
                     error(
                         format!("column {:?}: invalid NUMBER: {e}", self.name),
@@ -348,8 +333,8 @@ impl Column {
                     )
                 })?)
             }
-            (Values::F64(v), _, WireValue::BinaryDouble(f)) => v.push(f),
-            (Values::F64(v), _, WireValue::Number(bytes)) => {
+            (Values::F64(v), _, SinkValue::BinaryDouble(f)) => v.push(f),
+            (Values::F64(v), _, SinkValue::Number(bytes)) => {
                 v.push(number_text(bytes).parse().map_err(|e| {
                     error(
                         format!("column {:?}: invalid NUMBER: {e}", self.name),
@@ -357,7 +342,7 @@ impl Column {
                     )
                 })?)
             }
-            (Values::I128(v), Kind::Decimal128(precision, scale), WireValue::Number(bytes)) => {
+            (Values::I128(v), Kind::Decimal128(precision, scale), SinkValue::Number(bytes)) => {
                 let fits = |n: &i128| n.unsigned_abs() < 10_u128.pow(u32::from(precision));
                 let value = match u32::try_from(scale)
                     .ok()
@@ -368,30 +353,30 @@ impl Column {
                     // Not exact at this scale, or too wide: the row reader's
                     // conversion, and its error.
                     None => {
-                        convert::number_to_decimal128(&WireValue::number(bytes), precision, scale)
+                        convert::number_to_decimal128(&SinkValue::number(bytes), precision, scale)
                             .map_err(|e| with_column(e, &self.name))?
                     }
                 };
                 v.push(value);
             }
-            (Values::I256(v), Kind::Decimal256(precision, scale), WireValue::Number(bytes)) => v
+            (Values::I256(v), Kind::Decimal256(precision, scale), SinkValue::Number(bytes)) => v
                 .push(
-                    convert::number_to_decimal256(&WireValue::number(bytes), precision, scale)
+                    convert::number_to_decimal256(&SinkValue::number(bytes), precision, scale)
                         .map_err(|e| with_column(e, &self.name))?,
                 ),
-            (Values::Bool(v), _, WireValue::Boolean(b)) => v.push(b),
-            (values @ Values::Bytes { .. }, Kind::NumberText, WireValue::Number(bytes)) => {
+            (Values::Bool(v), _, SinkValue::Boolean(b)) => v.push(b),
+            (values @ Values::Bytes { .. }, Kind::NumberText, SinkValue::Number(bytes)) => {
                 values.push_bytes(number_text(bytes).as_bytes())
             }
             (
                 values @ Values::Bytes { .. },
                 Kind::Utf8 | Kind::LargeUtf8,
-                WireValue::Text(bytes),
+                SinkValue::Text(bytes),
             ) => values.push_bytes(bytes),
             (
                 values @ Values::Bytes { .. },
                 Kind::Utf8 | Kind::LargeUtf8,
-                WireValue::NationalText(bytes),
+                SinkValue::NationalText(bytes),
             ) => {
                 let units: Vec<u16> = bytes
                     .as_chunks::<2>()
@@ -410,32 +395,32 @@ impl Column {
             (
                 values @ Values::Bytes { .. },
                 Kind::Binary | Kind::LargeBinary,
-                WireValue::Raw(bytes),
+                SinkValue::Raw(bytes),
             ) => values.push_bytes(bytes),
-            (Values::I64(v), Kind::Timestamp(unit), WireValue::Timestamp(bytes)) => v.push(
-                convert::timestamp_to_arrow(&WireValue::timestamp(bytes), unit)
+            (Values::I64(v), Kind::Timestamp(unit), SinkValue::Timestamp(bytes)) => v.push(
+                convert::timestamp_to_arrow(&SinkValue::timestamp(bytes), unit)
                     .map_err(|e| with_column(e, &self.name))?,
             ),
-            (Values::I64(v), Kind::Duration(unit), WireValue::IntervalDS(bytes)) => v.push(
-                convert::interval_ds_to_arrow(&WireValue::interval_ds(bytes), unit)
+            (Values::I64(v), Kind::Duration(unit), SinkValue::IntervalDS(bytes)) => v.push(
+                convert::interval_ds_to_arrow(&SinkValue::interval_ds(bytes), unit)
                     .map_err(|e| with_column(e, &self.name))?,
             ),
-            (Values::I64(v), Kind::IntervalYearToMonth, WireValue::IntervalYM(bytes)) => v.push(
-                convert::interval_ym_to_months(&WireValue::interval_ym(bytes))
+            (Values::I64(v), Kind::IntervalYearToMonth, SinkValue::IntervalYM(bytes)) => v.push(
+                convert::interval_ym_to_months(&SinkValue::interval_ym(bytes))
                     .map_err(|e| with_column(e, &self.name))?
                     .into(),
             ),
-            (values @ Values::Bytes { .. }, Kind::Json, WireValue::Json(bytes)) => {
+            (values @ Values::Bytes { .. }, Kind::Json, SinkValue::Json(bytes)) => {
                 // Straight from OSON to text, without a JsonValue.
                 let writer = self.json.get_or_insert_with(JsonTextWriter::default);
                 writer.out.clear();
-                WireValue::visit_json(bytes, writer).map_err(from_oracle)?;
+                SinkValue::visit_json(bytes, writer).map_err(from_oracle)?;
                 values.push_bytes(writer.out.as_bytes())
             }
-            (Values::Vectors(v), Kind::Vector(_), WireValue::Vector(bytes)) => {
-                v.push(Some(WireValue::vector(bytes).map_err(from_oracle)?))
+            (Values::Vectors(v), Kind::Vector(_), SinkValue::Vector(bytes)) => {
+                v.push(Some(SinkValue::vector(bytes).map_err(from_oracle)?))
             }
-            (values @ Values::Bytes { .. }, Kind::RowId, WireValue::Rowid(text)) => {
+            (values @ Values::Bytes { .. }, Kind::RowId, SinkValue::Rowid(text)) => {
                 values.push_bytes(text.as_bytes())
             }
             (_, kind, _) => {
@@ -558,11 +543,6 @@ impl Column {
         self.valid.push(self.valid.last().copied().unwrap_or(false));
     }
 
-    fn truncate(&mut self, rows: usize) {
-        self.values.truncate(rows);
-        self.valid.truncate(rows);
-    }
-
     /// Takes the first `rows` values as an Arrow array of `data_type`.
     fn take_array(&mut self, rows: usize, data_type: &DataType) -> Result<ArrayRef> {
         let values = self.values.take_front(rows);
@@ -683,7 +663,7 @@ fn int_range(kind: Kind) -> (i128, i128) {
 
 /// The exact text of a `NUMBER`, as the row reader writes it.
 fn number_text(bytes: &[u8]) -> String {
-    WireValue::number(bytes).to_string()
+    SinkValue::number(bytes).to_string()
 }
 
 fn push_option<T: Default>(values: &mut Vec<T>, value: Option<T>) -> bool {
@@ -716,7 +696,7 @@ pub(crate) struct Columns {
     columns: Vec<Column>,
     /// Complete rows.
     rows: usize,
-    /// The first error decoding a fetched value. `RowSink` methods return
+    /// The first error decoding a fetched value. `FetchSink` methods return
     /// `oracledb` errors, so a conversion error waits here, and the fetch
     /// returns it once the response is read.
     error: Option<adbc_core::error::Error>,
@@ -771,7 +751,7 @@ impl Columns {
     /// the cursor holds rows, appends its next row. Returns how many rows
     /// were added; 0 when the cursor has no more.
     pub(crate) fn fetch(&mut self, cursor: &mut Cursor) -> Result<usize> {
-        if cursor.buffered_rows() > 0 || !cursor.columns().iter().all(oracledb::row_sink_supports) {
+        if cursor.buffered_rows() > 0 || !cursor.columns().iter().all(oracledb::sink::supports) {
             return match cursor.next() {
                 Some(row) => {
                     self.push_row(&row.map_err(from_oracle)?)?;
@@ -806,11 +786,11 @@ impl Columns {
     }
 }
 
-impl RowSink for Columns {
+impl FetchSink for Columns {
     fn append(
         &mut self,
         column: usize,
-        value: WireValue<'_>,
+        value: SinkValue<'_>,
     ) -> std::result::Result<(), oracledb::Error> {
         let column = &mut self.columns[column];
         if self.error.is_none() {
@@ -834,13 +814,6 @@ impl RowSink for Columns {
 
     fn end_row(&mut self) -> std::result::Result<(), oracledb::Error> {
         self.rows += 1;
-        Ok(())
-    }
-
-    fn discard_row(&mut self) -> std::result::Result<(), oracledb::Error> {
-        for column in &mut self.columns {
-            column.truncate(self.rows);
-        }
         Ok(())
     }
 }
@@ -923,7 +896,7 @@ mod tests {
         ] {
             let bytes = encode(text);
             assert_eq!(
-                WireValue::number(&bytes).to_string(),
+                SinkValue::number(&bytes).to_string(),
                 text,
                 "{text}: {bytes:?}"
             );
@@ -976,14 +949,12 @@ mod tests {
     }
 
     #[test]
-    fn bytes_repeat_truncate_and_take_front() {
+    fn bytes_repeat_and_take_front() {
         let mut values = Values::new(Kind::Utf8, 4);
         values.push_bytes(b"ab");
         values.push_null();
         values.push_bytes(b"cde");
         values.repeat();
-        values.truncate(3);
-        values.push_bytes(b"f");
         let Values::Bytes { data, ends } = values.take_front(2) else {
             panic!()
         };
@@ -996,7 +967,7 @@ mod tests {
         };
         assert_eq!(
             (data.as_slice(), ends.as_slice()),
-            (&b"cdef"[..], &[3, 4][..])
+            (&b"cdecde"[..], &[3, 6][..])
         );
     }
 }

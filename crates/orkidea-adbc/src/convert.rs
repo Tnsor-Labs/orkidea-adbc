@@ -34,7 +34,7 @@ use oracledb::{
     JsonScalar, JsonValue, OracleIntervalDS, OracleIntervalYM, OracleNumber, OracleTimestamp,
 };
 
-use crate::error::{error, Result};
+use crate::error::{error, from_oracle, Result};
 
 /// Julian Day Number of 1970-01-01.
 const UNIX_EPOCH_JDN: i64 = 2_440_588;
@@ -177,7 +177,7 @@ pub(crate) fn arrow_to_timestamp(value: i64, unit: TimeUnit, utc: bool) -> Resul
     } else {
         OracleTimestamp::new_timestamp
     };
-    Ok(build(year, month, day, hour, minute, second, nanos as u32))
+    build(year, month, day, hour, minute, second, nanos as u32).map_err(from_oracle)
 }
 
 /// Converts an Arrow `Date32` (days since the epoch) to an Oracle date.
@@ -638,7 +638,9 @@ mod tests {
                     n("-12.5"),
                     JsonValue::BinaryDouble(1.25),
                     JsonValue::Raw(vec![0, 255, 16]),
-                    JsonValue::Timestamp(OracleTimestamp::new_timestamp(2025, 3, 4, 5, 6, 7, 8)),
+                    JsonValue::Timestamp(
+                        OracleTimestamp::new_timestamp(2025, 3, 4, 5, 6, 7, 8).unwrap(),
+                    ),
                 ]),
             ),
             ("", JsonValue::String(String::new())),
@@ -675,9 +677,9 @@ mod tests {
 
     #[test]
     fn epoch_and_modern_dates() {
-        let ts = OracleTimestamp::new_timestamp(1970, 1, 1, 0, 0, 0, 0);
+        let ts = OracleTimestamp::new_timestamp(1970, 1, 1, 0, 0, 0, 0).unwrap();
         assert_eq!(timestamp_to_arrow(&ts, TimeUnit::Second).unwrap(), 0);
-        let ts = OracleTimestamp::new_timestamp(2025, 1, 2, 3, 4, 5, 123_456_789);
+        let ts = OracleTimestamp::new_timestamp(2025, 1, 2, 3, 4, 5, 123_456_789).unwrap();
         assert_eq!(
             timestamp_to_arrow(&ts, TimeUnit::Microsecond).unwrap(),
             1_735_787_045_123_456
@@ -691,8 +693,8 @@ mod tests {
     #[test]
     fn julian_calendar_before_gregorian_reform() {
         // 1582-10-04 (Julian) is the day before 1582-10-15 (Gregorian).
-        let before = OracleTimestamp::new_date(1582, 10, 4);
-        let after = OracleTimestamp::new_date(1582, 10, 15);
+        let before = OracleTimestamp::new_date(1582, 10, 4).unwrap();
+        let after = OracleTimestamp::new_date(1582, 10, 15).unwrap();
         let b = timestamp_to_arrow(&before, TimeUnit::Second).unwrap();
         let a = timestamp_to_arrow(&after, TimeUnit::Second).unwrap();
         assert_eq!(a - b, SECONDS_PER_DAY);
@@ -719,7 +721,7 @@ mod tests {
     #[test]
     fn matches_oracle_date_arithmetic() {
         for &((y, m, d), days) in ORACLE_DAYS {
-            let ts = OracleTimestamp::new_date(y, m, d);
+            let ts = OracleTimestamp::new_date(y, m, d).unwrap();
             assert_eq!(
                 timestamp_to_arrow(&ts, TimeUnit::Second).unwrap(),
                 days * SECONDS_PER_DAY,
@@ -753,7 +755,7 @@ mod tests {
             (2000, 2, 29),
             (9999, 12, 31),
         ] {
-            let ts = OracleTimestamp::new_timestamp(y, m, d, 23, 59, 58, 999_999_000);
+            let ts = OracleTimestamp::new_timestamp(y, m, d, 23, 59, 58, 999_999_000).unwrap();
             let v = timestamp_to_arrow(&ts, TimeUnit::Microsecond).unwrap();
             let back = arrow_to_timestamp(v, TimeUnit::Microsecond, false).unwrap();
             assert_eq!(
@@ -773,7 +775,7 @@ mod tests {
 
     #[test]
     fn nanosecond_overflow_is_an_error() {
-        let ts = OracleTimestamp::new_timestamp(9999, 12, 31, 0, 0, 0, 0);
+        let ts = OracleTimestamp::new_timestamp(9999, 12, 31, 0, 0, 0, 0).unwrap();
         assert!(timestamp_to_arrow(&ts, TimeUnit::Nanosecond).is_err());
     }
 
