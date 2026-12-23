@@ -13,6 +13,14 @@ pushed (see [docs/release.md](docs/release.md)).
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-23
+
+Fixes from `oracledb`'s main branch, which now decodes rows through Oracle's
+own row sink. The cost is more client CPU when fetching: about 0.2 s more
+per 300,000 rows of 12 columns on Oracle Database 21c and 23ai, measured
+against 0.5.4 ([oracle/rust-oracledb#85](https://github.com/oracle/rust-oracledb/issues/85)
+asks for a way to win it back).
+
 ### Queries
 
 - **LOB columns of a REF cursor are read** -- @hc12r. A PL/SQL block that
@@ -592,7 +600,8 @@ still change between minor releases; each change will be listed here.
 - pyarrow publishes no Windows arm64 wheels, so there the Python DB-API needs
   a pyarrow built from source. The low-level API works without it.
 
-[Unreleased]: https://github.com/Tnsor-Labs/orkidea-adbc/compare/v0.5.4...HEAD
+[Unreleased]: https://github.com/Tnsor-Labs/orkidea-adbc/compare/v0.5.5...HEAD
+[0.5.5]: https://github.com/Tnsor-Labs/orkidea-adbc/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/Tnsor-Labs/orkidea-adbc/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/Tnsor-Labs/orkidea-adbc/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/Tnsor-Labs/orkidea-adbc/compare/v0.5.1...v0.5.2
